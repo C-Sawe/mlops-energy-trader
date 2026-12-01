@@ -1,125 +1,54 @@
-# Activity Diagram
-
-Illustrates the system's internal control flow and decision-making logic for a single localised trading cycle, including the VIX-based emergency capital-preservation fail-safe.
-
-## Trading Cycle Activity Flow
-
-```mermaid
-flowchart TD
-    A([Start: New Market Day]) --> B[Fetch latest OHLCV\nfrom PostgreSQL]
-    B --> C[Enrich state observation\nSMA_20 + RSI_14 + VIX]
-    C --> D{VIX > emergency\nvolatility threshold?}
-
-    D -->|YES — extreme macro shock| E[🚨 Emergency Capital Preservation\nForce HOLD — bypass trade execution]
-    E --> F[Log: VIX override triggered]
-    F --> Z
-
-    D -->|NO — normal conditions| G[Send state to PPO Agent\npredict_action]
-    G --> H[Agent outputs portfolio\nweight vector]
-    H --> I{Sharpe Ratio\ncheck}
-
-    I -->|Sharpe < threshold| J[Flag: Alpha Decay Suspected]
-    J --> K[Notify CT Orchestrator\ntrigger async retraining]
-    K --> L[Execute current action\nwith existing weights]
-    L --> M[Rebalance portfolio]
-
-    I -->|Sharpe ≥ threshold| M
-
-    M --> N[Record trade action\nBuy / Hold / Sell + weights]
-    N --> O[Compute post-trade metrics\nSharpe · MDD · Cumulative Return]
-    O --> P[Stream telemetry\nto FastAPI + Dashboard]
-    P --> Q{End of trading\nperiod?}
-
-    Q -->|NO| B
-    Q -->|YES| Z([End Cycle])
-
-    style E fill:#fce8e8,stroke:#cc0000,color:#7a0000
-    style J fill:#fff4e0,stroke:#cc8800,color:#7a4400
-    style K fill:#fff4e0,stroke:#cc8800,color:#7a4400
-```
-
-## Decision Logic Notes
-
-| Decision Gate | Condition | Consequence |
-|---------------|-----------|-------------|
-| VIX threshold breach | VIX index exceeds predefined limit (e.g. > 35) | Trade bypassed; agent forced to HOLD; capital preserved |
-| Sharpe Ratio check | Rolling Sharpe drops below `target_sharpe_threshold` | Drift flagged; CT Orchestrator notified; async retraining initiated |
-| End of period | Daily cycle complete | Metrics logged; system loops to next trading day |
-
----
-
 # System Architecture Diagram
 
-Provides a layered view of the complete platform — illustrating how data flows across the four infrastructure layers and how the closed-loop CT feedback architecture operates.
+The layers of the system, the closed loop that is the project's contribution,
+and how it is deployed. The activity diagram that used to live in this file is
+now in [activity_diagram.md](activity_diagram.md).
 
-## Architecture Layers
+## Layers and the closed loop
+
+![System architecture: yfinance feeds DataOps ingestion, RLOps training, FastAPI serving and the React dashboard. The CT orchestrator reads serving telemetry and retrains on recent data, closing the loop.](../architecture.png)
+
+Data flows left to right, from yfinance through ingestion, training and
+serving to the dashboard. The green loop is the project's contribution: the
+CT orchestrator replays the serving model every 5 minutes, retrains in the
+background when its 30-day Sharpe ratio falls below 1.0, and hot-swaps a
+candidate in only if it beats the current model on the same days. Paper
+trading, the assistant, sign-in and operator controls sit on top of these
+layers; the [class diagram](class_diagram.md) shows where each lives.
+
+## Packages
+
+| Package | Holds | Requirements |
+|---|---|---|
+| `dataops/` | Ingestion, feature processing, the PostgreSQL repository, the news feed | FR-01 to FR-05, DR-01 to DR-10 |
+| `rlops/` | Trading environment, PPO agent, baselines, model registry | FR-06 to FR-09 |
+| `orchestration/` | CT orchestrator, retrain worker, Sharpe evaluator, ingestion scheduler, paper trader | FR-13 to FR-17 |
+| `serving/` | FastAPI app, inference with the fail-safe, operator controls, sign-in, assistant | FR-10 to FR-12, FR-18 to FR-23 |
+| `execution/` | Alpaca paper client and order sizing | deviation (paper trading) |
+| `frontend/` | React dashboard, hand-drawn SVG charts | FR-18 to FR-20, IR-07 |
+
+Imports run one way: `serving/api.py` → `orchestration` → `serving/inference.py`
+→ `rlops` → `dataops` (NFR-06, checked by `backend/.importlinter`).
+
+## Deployment
 
 ```mermaid
-graph TB
-    subgraph External["External Data Sources"]
-        YF[yfinance API\nGlobal Energy OHLCV]
+flowchart LR
+    U([Browser]) -->|HTTPS 443| CADDY
+
+    subgraph VM["Single Linux VM (OCI, arm64) · Docker Compose"]
+        CADDY["caddy<br/>TLS, gzip"] --> FE["frontend<br/>nginx: static React app,<br/>/api/ proxied"]
+        FE -->|"/api/"| BE["backend<br/>FastAPI + CT loop +<br/>schedulers + paper trader"]
+        BE --> DB[("postgres:16<br/>volume pgdata")]
+        BE --> ML[("MLflow store and artifacts<br/>volume mlruns")]
+        BK["backup<br/>daily pg_dump +<br/>mlruns snapshot"] --> DB
+        BK --> ML
     end
 
-    subgraph DataOps["Layer 1 — DataOps"]
-        ING[Data Ingestor\nETL Pipeline]
-        PG[(PostgreSQL\nTime-Series Store\nACID Compliant)]
-        ING --> PG
-    end
-
-    subgraph RLOps["Layer 2 — RLOps Training"]
-        FINRL[FinRL Environment\nOpenAI Gym MDP]
-        PPO[PPO Agent\nStable Baselines3\nActor-Critic Network]
-        FINRL --> PPO
-    end
-
-    subgraph CT["CT Orchestrator"]
-        ORCH[Continuous Training Monitor\nSharpe Ratio Watchdog\nAsync Retraining Trigger]
-    end
-
-    subgraph Serving["Layer 3 — Serving"]
-        FAST[FastAPI Backend\nASGI · Async\nPydantic Validation]
-    end
-
-    subgraph Presentation["Layer 4 — Presentation"]
-        REACT[React.js Dashboard\nSPA · Virtual DOM\nReal-time Telemetry]
-    end
-
-    YF -->|Raw OHLCV| ING
-    PG -->|Training batches| FINRL
-    PPO -->|Model weights| FAST
-    FAST -->|Inference + metrics| REACT
-    REACT -->|Performance telemetry| ORCH
-    ORCH -->|Drift detected — fetch fresh data| ING
-    ORCH -->|Retrain trigger| FINRL
-    ORCH -->|Hot-swap model| FAST
-
-    style External fill:#f0f4ff,stroke:#3366cc
-    style DataOps fill:#f0fff4,stroke:#33cc66
-    style RLOps fill:#fff8f0,stroke:#cc8833
-    style CT fill:#fff0f0,stroke:#cc3333
-    style Serving fill:#f8f0ff,stroke:#9933cc
-    style Presentation fill:#f0f8ff,stroke:#3399cc
+    GH["GitHub Actions<br/>tests → build images →<br/>roll out over SSH"] -.->|on push to main| VM
+    BE -.-> EXT[(yfinance, Alpaca,<br/>Groq, Google, GitHub)]
 ```
 
-## Data Flow Summary
-
-```
-yfinance API
-    → DataIngestor (ETL: clean, normalise, Z-score)
-        → PostgreSQL (ACID-compliant time-series storage)
-            → FinRL MDP Environment (state/action/reward definition)
-                → PPO Agent (policy gradient training)
-                    → FastAPI Serving Layer (stateless async inference)
-                        → React.js Dashboard (real-time telemetry)
-                            → CT Orchestrator (Sharpe monitoring)
-                                ↺ loops back to DataIngestor on drift detection
-```
-
-## Infrastructure Separation of Concerns
-
-| Module | Namespace | Responsibility |
-|--------|-----------|---------------|
-| `dataops/` | DataOps | ETL pipelines, PostgreSQL bridging, data normalisation |
-| `rlops/` | RLOps | FinRL environment, Stable Baselines3 PPO, reward engineering |
-| `serving/` | Serving | FastAPI gateway, Pydantic validation, CT orchestration |
-| `dashboard/` | Presentation | React.js components, telemetry visualisation |
+Every push to `main` runs the tests, builds the images and rolls them out.
+Setup, secrets and restoring a backup are in
+[`docs/DEPLOYMENT.md`](../DEPLOYMENT.md).
