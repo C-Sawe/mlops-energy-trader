@@ -719,7 +719,7 @@ a.news-head:hover, a.news-head:focus-visible { text-decoration: underline; }
            border-radius: var(--r-md); border: 0.5px solid var(--hairline);
            background: var(--glass-strong); min-width: 0; }
 .ovr-row.wide { grid-column: 1 / -1; }
-.ovr-confirm.ovr-rollback { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(200px, 2fr) auto;
+.ovr-confirm.ovr-rollback { display: grid; grid-template-columns: minmax(0, max-content) minmax(180px, 1fr) auto;
                 gap: 10px; align-items: end; margin-top: 2px; }
 .ovr-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .ovr-rollback .ovr-btn { margin-top: 0; align-self: end; min-height: 40px; }
@@ -745,6 +745,18 @@ a.news-head:hover, a.news-head:focus-visible { text-decoration: underline; }
   padding: 8px 12px; border-radius: var(--r-sm); background: var(--glass);
   border: 0.5px solid var(--hairline); resize: vertical; width: 100%; min-width: 0; }
 .ovr-confirm textarea:focus, .ovr-confirm select:focus { outline: 2.5px solid var(--accent); outline-offset: 1px; }
+/* Rollback row: a custom-drawn select (Safari ignores height and padding on a
+   native one, so it sat short and misaligned beside the reason box), and a
+   one-line reason box of the same height with no resize grip. */
+.ovr-select { position: relative; display: block; min-width: 0; }
+.ovr-select::after { content: ""; position: absolute; right: 15px; top: 50%; width: 7px; height: 7px;
+  border-right: 1.75px solid var(--ink-2); border-bottom: 1.75px solid var(--ink-2);
+  transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+.ovr-confirm .ovr-select select { appearance: none; -webkit-appearance: none; height: 40px; line-height: 22px;
+  padding-right: 38px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+  resize: none; /* the shared rule's resize: vertical gave Safari a grip on the select */ }
+.ovr-confirm .ovr-select select:disabled { cursor: default; opacity: 0.55; }
+.ovr-rollback textarea { height: 40px; line-height: 22px; resize: none; }
 .ovr-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .ovr-btn { appearance: none; font: inherit; font-size: 13.5px; font-weight: 600; min-height: 34px;
            padding: 6px 14px; border-radius: 999px; cursor: pointer; margin-top: auto;
