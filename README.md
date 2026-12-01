@@ -21,16 +21,7 @@ own decay and recovers from it without breaking.
 
 ## How it works
 
-```
- yfinance ──▶ DataOps ──▶ RLOps ──▶ Serving (FastAPI) ──▶ Dashboard (React)
-             clean,      train PPO,   /predict, VIX          telemetry,
-             features,   register     fail-safe, hot          decisions,
-             Postgres    in MLflow    reload                  operator controls
-                ▲                          │
-                └──── CT orchestrator ◀────┘
-                      30-day Sharpe below 1.0 → retrain in the background
-                      → promote only if the candidate wins out of sample
-```
+![System architecture: yfinance feeds DataOps ingestion, RLOps training, FastAPI serving and the React dashboard. The CT orchestrator reads serving telemetry and retrains on recent data, closing the loop.](docs/architecture.png)
 
 1. **Ingest:** every weekday at 21:30 UTC, the system fetches daily prices
    and VIX, adjusts them for splits and dividends, adds indicators
