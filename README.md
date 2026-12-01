@@ -9,8 +9,6 @@ in, and serving never stops.
 > Final-year BSc Informatics and Computer Science project, Strathmore
 > University. Caleb Kipchirchir (169391), supervised by Mr. Allan Vikiru.
 
-![Dashboard overview](docs/screenshots/overview.png)
-
 **The contribution is the architecture, not the returns.** The agent trains
 and is tested in simulation on daily prices. Simulation leaves out real
 slippage, liquidity and tick-level effects, so no result here shows a
@@ -59,14 +57,41 @@ and hyperparameters that produced it.
 
 ## Dashboard
 
-| Pipeline | Trading |
-|---|---|
-| ![Pipeline section](docs/screenshots/pipeline.png) | ![Trading section](docs/screenshots/trading.png) |
-| CT status, rolling Sharpe against the retrain threshold, cycle history, activity timeline, operator controls | Candlesticks with paper fills, the paper account, market news |
+Screenshots from the deployed system.
 
-The **Decisions** section lists every action, with its model version, training
-run and data window. If the backend can't be reached, the dashboard falls
-back to example data and labels it clearly as such.
+### Overview
+
+![Overview: pipeline status, active model, US market, last ingest, ingestion and fail-safe tiles; portfolio equity against buy and hold; rolling Sharpe; maximum drawdown; pipeline activity](docs/screenshots/overview.png)
+
+The loop at a glance. The equity curve is the CT loop's replay of the serving
+model over recent days next to buy-and-hold. It shows the loop working, not
+a trading result (see [Results in brief](#results-in-brief)).
+
+### Pipeline
+
+![Pipeline: operator controls for trading halt, retraining pause and paper-trading pause; model rollback; rolling Sharpe against the 1.00 retrain threshold; cycle history](docs/screenshots/pipeline.png)
+
+Operator controls (halt, pauses, rollback), the rolling Sharpe ratio against
+the 1.0 retrain threshold, and how many candidates were promoted or held back.
+
+### Decisions
+
+![Decisions: the autonomous decision log with timestamp, ticker, raw weight, action, VIX and fail-safe columns](docs/screenshots/decisions.png)
+
+Every action the agent took, traced to the model version, training run and
+data window that produced it.
+
+### Trading
+
+![Trading: daily candles with paper fills, the Alpaca paper account, open positions and market news](docs/screenshots/trading.png)
+
+Daily candles with paper fills, the Alpaca paper account and its open
+positions, and market news for context (the agent never reads it). The paper
+account trades simulated money, and a few weeks of paper P&L carry no
+statistical weight.
+
+If the backend can't be reached, the dashboard falls back to example data and
+labels it clearly as such.
 
 ## Results in brief
 
