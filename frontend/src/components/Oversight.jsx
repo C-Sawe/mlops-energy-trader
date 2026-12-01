@@ -170,15 +170,19 @@ function RollbackRow({ versions, pipelineStatus, busy, disabled, onRollback }) {
         <form className="ovr-confirm ovr-rollback" onSubmit={submit}>
           <div className="ovr-field">
             <label htmlFor="ovr-rollback-version" className="ovr-label">Model</label>
-            <select id="ovr-rollback-version" value={target} onChange={(e) => setTarget(e.target.value)}
-                    disabled={disabled || busy}>
-              <option value="">Choose a model…</option>
-              {choices.map((v) => (
-                <option key={v.version_id} value={v.version_id}>
-                  {name(v)}{v.sharpe_ratio != null ? ` · eval Sharpe ${v.sharpe_ratio.toFixed(2)}` : ""}
-                </option>
-              ))}
-            </select>
+            {/* The wrapper draws the chevron: the select has appearance: none so
+                Safari honours its height and padding instead of its own control. */}
+            <span className="ovr-select">
+              <select id="ovr-rollback-version" value={target} onChange={(e) => setTarget(e.target.value)}
+                      disabled={disabled || busy}>
+                <option value="">Choose a model…</option>
+                {choices.map((v) => (
+                  <option key={v.version_id} value={v.version_id}>
+                    {name(v)}{v.sharpe_ratio != null ? ` · eval Sharpe ${v.sharpe_ratio.toFixed(2)}` : ""}
+                  </option>
+                ))}
+              </select>
+            </span>
           </div>
           <div className="ovr-field">
             <label htmlFor="ovr-rollback-reason" className="ovr-label">Reason (required)</label>
