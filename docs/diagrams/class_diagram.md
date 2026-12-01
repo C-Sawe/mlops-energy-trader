@@ -1,122 +1,179 @@
 # Class Diagram
 
-Models the static object-oriented backend structure. Implements OOAD principles with strict encapsulation, separation of concerns, and loose coupling across the four system modules.
+The main classes in `backend/src`, grouped by package, with the methods other
+code calls. Modules that are plain functions rather than classes are shown
+with the `«module»` stereotype. Dependencies point one way only (NFR-06), in
+this order: `serving/api.py` (the FastAPI app, which wires everything up) →
+`orchestration` → `serving/inference.py` → `rlops` → `dataops`. `execution`
+never imports `serving` or `orchestration`, and no decision-making code
+imports the news feed. `backend/.importlinter` checks all of this.
 
-## Diagram
+## 1. The continuous-training loop
 
 ```mermaid
 classDiagram
-    class DataIngestor {
-        +String api_source
-        +List~String~ tickers
-        +String db_connection_string
-        +Date last_ingestion_date
-        +fetch_ohlcv(ticker: String, start: Date, end: Date) DataFrame
-        +forward_fill_missing(df: DataFrame) DataFrame
-        +adjust_for_splits(df: DataFrame) DataFrame
-        +rolling_zscore_normalise(df: DataFrame, window: int) DataFrame
-        +persist_to_db(df: DataFrame, table: String) bool
+    direction TB
+    class CTOrchestrator {
+        +status CTStatus
+        +evaluate(as_of, source) CTStatus
+        +rollback(version_id) str
+        -_trigger_retrain(as_of, reason, ...)
+        -_retrain_and_maybe_promote(...)
+    }
+    class CTStatus {
+        <<enumeration>>
+        SERVING
+        EVALUATING
+        RETRAINING
+    }
+    class retrain_worker {
+        <<module>>
+        +train_and_evaluate_candidate(...) dict
+    }
+    class evaluator {
+        <<module>>
+        +sharpe_ratio(returns) float
+        +max_drawdown(equity) float
+        +deflated_sharpe_ratio(...) float
+    }
+    class InferenceService {
+        +controls OperatorControls
+        +predict(positions, cash_weight) dict
+        +reload() str
+        +invalidate_cache()
+        +active_version_id() str
+        -_discretize(weight) str
+        -_failsafe_decisions() list
+    }
+    class OperatorControls {
+        +is_on(name) bool
+        +get(name) dict
+        +set(name, enabled, reason, set_by)
+    }
+    class ModelRegistry {
+        +log_run(agent, partition, metrics, status, trigger_reason) str
+        +register_version(run_id, artifact_uri) str
+    }
+    class RLAgent {
+        +train(total_timesteps) RLAgent
+        +predict(observation) ndarray
+        +evaluate(env) dict
+        +save(path)
+        +load(path) RLAgent
+    }
+    class PPOAgent
+    class TradingEnvironment {
+        +reset(seed, options)
+        +step(action)
+        +current_weights() ndarray
+        -_rebalance(target_weights)
+        -_reward(step_return, equity) float
+    }
+    class MarketRepository {
+        +load_partition(start, end, tickers) DataFrame
+        +record_decision(...) str
+        +record_snapshot(...)
+        +get_active_version() dict
+        +promote_version(version_id)
+        +get_controls() list
+        +set_control(name, enabled, reason, set_by)
+        +record_event(...)
     }
 
-    class PostgreSQLStore {
-        +String host
-        +String database
-        +String schema
-        +int port
-        +connect() Connection
-        +fetch_batch(ticker: String, start: Date, end: Date) DataFrame
-        +write_batch(df: DataFrame, table: String) bool
-        +get_latest_date(ticker: String) Date
-    }
-
-    class FinRLEnvironment {
-        +List~String~ tickers
-        +int initial_capital
-        +float transaction_cost_pct
-        +DataFrame market_data
-        +reset() ObservationSpace
-        +step(action: ActionSpace) Tuple
-        +get_state() ObservationSpace
-        +calculate_portfolio_value() float
-        +build_mdp() GymEnv
-    }
-
-    class PPOAgent {
-        +String policy_type
-        +float learning_rate
-        +float gamma
-        +int n_steps
-        +ndarray policy_weights
-        +train(env: GymEnv, total_timesteps: int) Model
-        +predict_action(observation: ndarray) ndarray
-        +save_weights(path: String) bool
-        +load_weights(path: String) bool
-        +evaluate(env: GymEnv, n_episodes: int) Dict
-    }
-
-    class MLOpsOrchestrator {
-        +float target_sharpe_threshold
-        +int monitoring_window_days
-        +float retraining_cooldown_hours
-        +bool retraining_in_progress
-        +evaluate_model_drift(sharpe_series: Series) bool
-        +compute_sharpe_ratio(returns: Series) float
-        +compute_max_drawdown(equity_curve: Series) float
-        +trigger_retraining() AsyncTask
-        +deploy_new_weights(model_path: String) bool
-        +log_drift_event(timestamp: DateTime, sharpe: float) void
-    }
-
-    class FastAPIServer {
-        +String host
-        +int port
-        +PPOAgent active_agent
-        +predict(market_state: dict) ActionResponse
-        +get_portfolio_metrics() MetricsResponse
-        +get_system_health() HealthResponse
-        +reload_model(model_path: String) bool
-        +stream_telemetry() EventStream
-    }
-
-    class PortfolioDashboard {
-        +String api_base_url
-        +int refresh_interval_ms
-        +render_equity_curve(data: TimeSeries) Component
-        +render_sharpe_gauge(value: float) Component
-        +render_trading_log(actions: List) Component
-        +render_ct_status(status: dict) Component
-        +render_drawdown_chart(data: TimeSeries) Component
-    }
-
-    DataIngestor --> PostgreSQLStore : persists to
-    PostgreSQLStore --> FinRLEnvironment : supplies training data
-    FinRLEnvironment --> PPOAgent : provides MDP env
-    PPOAgent --> FastAPIServer : serves inference
-    FastAPIServer --> MLOpsOrchestrator : exposes telemetry
-    MLOpsOrchestrator --> PPOAgent : triggers retrain
-    MLOpsOrchestrator --> DataIngestor : requests fresh data
-    FastAPIServer --> PortfolioDashboard : REST + SSE telemetry
+    CTOrchestrator --> CTStatus
+    CTOrchestrator ..> evaluator : 30-day Sharpe (FR-13)
+    CTOrchestrator ..> retrain_worker : spawned process (FR-14, FR-15)
+    CTOrchestrator --> ModelRegistry : logs every candidate (FR-08)
+    CTOrchestrator --> InferenceService : reload() after promotion (FR-16)
+    InferenceService *-- OperatorControls : owns (I5, FR-23)
+    retrain_worker ..> PPOAgent : trains
+    retrain_worker ..> TradingEnvironment : evaluates
+    RLAgent <|-- PPOAgent
+    InferenceService ..> PPOAgent : loads the active model
+    ModelRegistry ..> RLAgent : saves the artifact (FR-09)
+    CTOrchestrator --> MarketRepository
+    InferenceService --> MarketRepository
+    ModelRegistry --> MarketRepository
 ```
 
-## Class Descriptions
+## 2. Data, paper trading and the assistant
 
-### `DataIngestor`
-Responsible for the entire ETL pipeline. Connects to the yfinance API, handles missing value imputation, adjusts for corporate actions (splits, dividends), applies rolling Z-score normalisation, and persists clean data to PostgreSQL.
+```mermaid
+classDiagram
+    direction TB
+    class IngestionState {
+        +status IngestionStatus
+        +run(repo, tickers, window_days, end, source) int
+    }
+    class ingestion {
+        <<module>>
+        +fetch_market_data(tickers, start, end) IngestionResult
+    }
+    class processing {
+        <<module>>
+        +build_feature_frame(raw, vix) DataFrame
+        +normalize_rolling(df, window) DataFrame
+        +partition_chronological(df, ...)
+        +walk_forward_splits(...)
+    }
+    class MarketRepository {
+        +persist(df) int
+        +latest_ingest_info() dict
+        +list_decisions(page, page_size) dict
+        +get_cycle_stats(since) dict
+        +record_paper_cycle(...)
+    }
+    class PaperTrader {
+        +run_cycle(broker, now, source) str
+        +sync(broker, now)
+    }
+    class InferenceService {
+        +predict(positions, cash_weight) dict
+    }
+    class AlpacaBroker {
+        +get_account() dict
+        +get_positions() list
+        +submit_notional_order(ticker, side, notional) dict
+        +close_position(ticker) dict
+    }
+    class rebalance {
+        <<module>>
+        +plan_rebalance(...) list~OrderIntent~
+        +liquidate_all(holdings) list~OrderIntent~
+    }
+    class PipelineTools {
+        +run(name, args) ToolOutcome
+    }
+    class NewsFeed {
+        +headlines(ticker, days, limit) list
+    }
 
-### `PostgreSQLStore`
-The ACID-compliant persistence layer. Acts as the single source of truth for all historical and incoming market data. Exposes batch fetch methods optimised for the PPO training loop's large sequential reads.
+    IngestionState ..> ingestion : fetch (FR-01)
+    IngestionState ..> processing : features (FR-02 to FR-04)
+    IngestionState --> MarketRepository : persist (FR-05)
+    PaperTrader --> InferenceService : predict() with real weights
+    PaperTrader ..> rebalance : weights to long-only orders
+    PaperTrader ..> AlpacaBroker : paper orders
+    PaperTrader --> MarketRepository : one cycle per signal date
+    PipelineTools --> MarketRepository : read only
+    PipelineTools ..> NewsFeed : headlines
+```
 
-### `FinRLEnvironment`
-Wraps the FinRL library to convert PostgreSQL-stored market data into a standard OpenAI Gym-compatible Markov Decision Process. Defines the observation space (state) and action space (portfolio weights) for the PPO agent.
+## Classes
 
-### `PPOAgent`
-The core intelligence. Wraps Stable Baselines3's PPO implementation. Exposes `train()` for supervised training cycles and `predict_action()` for real-time inference. Handles model artifact serialisation and loading.
-
-### `MLOpsOrchestrator`
-The primary engineering contribution of this thesis. Continuously monitors the live Sharpe Ratio. On detecting drift below `target_sharpe_threshold`, it asynchronously triggers `DataIngestor` for fresh data, initiates `PPOAgent.train()`, and calls `FastAPIServer.reload_model()` — all without blocking live inference.
-
-### `FastAPIServer`
-Stateless ASGI inference gateway. Decouples the computationally heavy retraining loop from live trading inference. Exposes REST endpoints for action prediction and telemetry, plus a Server-Sent Events (SSE) stream for the React dashboard.
-
-### `PortfolioDashboard`
-The React.js SPA client. Polls the FastAPI telemetry endpoints and renders real-time equity curves, Sharpe gauges, drawdown charts, trading logs, and CT pipeline status indicators.
+| Class | Package | Responsibility |
+|---|---|---|
+| `MarketRepository` | dataops | The only class that talks to PostgreSQL: market data, decisions, snapshots, model versions, operator controls, pipeline events, paper orders |
+| `ingestion`, `processing` | dataops | Fetch from yfinance; adjust, forward-fill, add SMA-20 / RSI-14 / VIX, z-score with backward-looking windows; split train and evaluation chronologically |
+| `NewsFeed` | dataops | Alpaca headlines for the dashboard and assistant. An import contract stops decision-making code from importing it |
+| `TradingEnvironment` | rlops | Gymnasium MDP: continuous target weights in [-1, 1], transaction costs, reward that penalises *new* drawdown |
+| `RLAgent`, `PPOAgent` | rlops | Stable Baselines3 PPO on the CPU: train, predict, evaluate, save, load |
+| `ModelRegistry` | rlops | Logs every run to MLflow and `model_run` with its exact data partition; registers versions |
+| `CTOrchestrator` | orchestration | The CT loop: replay, Sharpe check, deferrals, background retrain, acceptance gate, promotion, rollback |
+| `retrain_worker` | orchestration | The CPU-heavy part of a retrain, run in a `spawn`ed child process so serving keeps its speed |
+| `IngestionState` | orchestration | Runs the daily ingestion tick and reports its status to the dashboard |
+| `PaperTrader` | orchestration | Daily paper cycle: predict with the account's real weights, size long-only orders, send to Alpaca; once per signal date |
+| `InferenceService` | serving | `/predict`: operator halt and VIX fail-safe before any model call, weight-to-action mapping, hot reload under a lock |
+| `OperatorControls` | serving | The three switches (halt trading, pause retraining, pause paper trading), stored in the database first |
+| `PipelineTools` | serving | The assistant's read-only tools; their rows are what the charts draw |
+| `AlpacaBroker`, `rebalance` | execution | Thin client for Alpaca's *paper* API (fixed URL) and the pure order-sizing maths |

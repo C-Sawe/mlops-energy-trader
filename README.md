@@ -183,9 +183,9 @@ docs/                 deployment guide, UML diagrams
 .github/workflows/    CI (tests) and deploy
 ```
 
-Dependencies only flow one way: presentation → serving → RL → data, with
-orchestration on the side. `backend/.importlinter` enforces this, and the test
-suite checks it.
+Dependencies only flow one way: the FastAPI app (`serving/api.py`) →
+`orchestration` → inference (`serving/inference.py`) → `rlops` → `dataops`.
+`backend/.importlinter` enforces this, and the test suite checks it.
 
 ## Design notes
 
@@ -260,8 +260,9 @@ suite checks it.
 
 UML diagrams: [use case](docs/diagrams/use_case_diagram.md),
 [class](docs/diagrams/class_diagram.md),
-[sequence](docs/diagrams/sequence_diagram.md),
-[system architecture](docs/diagrams/system_architecture_diagram.md).
+[sequence: one CT cycle](docs/diagrams/sequence_diagram.md),
+[activity: one trading decision](docs/diagrams/activity_diagram.md),
+[system architecture and deployment](docs/diagrams/system_architecture_diagram.md).
 
 - Bailey & López de Prado (2014). *The Deflated Sharpe Ratio.* Journal of Portfolio Management.
 - Espiga-Fernández et al. (2024). *A Systematic Approach to Portfolio Optimization.* Algorithms, 17(12).
